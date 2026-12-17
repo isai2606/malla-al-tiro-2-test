@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="es-CL">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Malla al Tiro · Tu malla curricular, ordenada y al día</title>
+  <meta name="description" content="Sube el PDF o una foto de tu malla curricular, marca los ramos que ya pasaste y descubre al tiro qué puedes tomar, qué desbloqueas y cuánto te queda para titularte.">
+  <meta name="theme-color" content="#141B34">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="preload" href="vendor/fonts/bricolage-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="vendor/fonts/jakarta-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <a class="saltar-contenido" href="#app">Saltar al contenido</a>
+  <div id="app"></div>
+  <div id="modal-root"></div>
+  <div id="toasts" aria-live="polite" aria-atomic="false"></div>
+
+  <input type="file" id="input-archivo" accept=".pdf,application/pdf,image/png,image/jpeg,image/webp,image/*" hidden>
+  <input type="file" id="input-json" accept=".json,application/json" hidden>
+
+  <noscript>
+    <div style="max-width:560px;margin:48px auto;padding:24px;font-family:system-ui,sans-serif;line-height:1.5">
+      <h1>Malla al Tiro necesita JavaScript</h1>
+      <p>Activa JavaScript en tu navegador para leer tu malla, calcular tus prerrequisitos y armar tu ruta. Todo funciona en tu propio computador.</p>
+    </div>
+  </noscript>
+
+  <script src="vendor/tesseract/tesseract.min.js" defer></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

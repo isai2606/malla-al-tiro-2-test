@@ -1,0 +1,11 @@
+{
+  "name": "malla-al-tiro",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Malla al Tiro: organiza tu malla curricular, marca tus ramos y descubre qué puedes tomar o adelantar.",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test tests/"
+  }
+}
