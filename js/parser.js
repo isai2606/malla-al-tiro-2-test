@@ -3,7 +3,7 @@
 // No toca el DOM: se puede probar en Node.
 
 import { normCodigo } from './logica.js';
-
+import { ES_FICHA_UNAB, analizarFichaUNAB } from './parser-ficha-unab.js';
 const RE_CODIGO = /^[A-Z]{2,6}[-.]?\d{2,4}(?:[-.]?[A-Z]{1,2})?$/;
 const RE_CODIGO_BUSCAR = /[A-Z]{2,6}[-.]?\d{2,4}(?:[-.]?[A-Z]{1,2})?/g;
 const RE_ETIQ_PREREQ = /^(?:prerreq(?:uisitos?)?|prereq(?:uisitos?)?|pre-?req(?:uisitos?)?|req(?:uisitos?)?|requisitos?|prerrequisitos?|prerrequisito|requisito)[:.]?$/i;
@@ -972,7 +972,11 @@ export function parsearPaginas(paginasCrudas, opciones = {}) {
   const paginas = normalizarPaginas(paginasCrudas).map((pg) => ({ ...pg, lineas: construirLineas(pg) }));
   const avisos = [];
   const maxCursos = 140;
-
+  const textoFicha = paginas.map((pg) => pg.items.map((it) => it.text).join(' ')).join('\n');
+  if (!esOcr && ES_FICHA_UNAB(textoFicha)) {
+    const ficha = analizarFichaUNAB(textoFicha);
+    if (ficha.cursos.length) return ficha;
+  }
   // 1) Tabla con cabecera explícita
   let cabecera = null;
   for (const pg of paginas) {
