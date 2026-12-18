@@ -1,0 +1,133 @@
+// parser-ficha-unab.js
+// Lee el texto de una "FICHA CURRICULAR" del portal UNAB (el PDF que sale de Ficha Curricular -> imprimir).
+// Sin DOM, funciona en navegador y en Node. Recibe el texto ya extraído (pdf.js) y devuelve los ramos.
+//
+// Cada ramo devuelto:
+// { semestre, codigo, nombre, creditos, prerrequisitos: [], estado, nota }
+//   estado: 'aprobado' | 'cursando' | 'pendiente'   (los mismos que usa la app)
+
+export const ES_FICHA_UNAB = (texto) =>
+  /FICHA\s+CURRICULAR/i.test(texto) && /Cumplimiento\s+Regla\s+Curso\s+de\s+Malla/i.test(texto);
+
+const PERIODO = /20\d{2}[1-3]0/;                 // 202510, 202620...
+const INICIO_FILA = /(?:^|\s)(SI|NO)\s+([A-Z]{3,6}\d{2,4})(?=\s)/g;
+
+function limpiar(texto) {
+  let t = texto.replace(/\u00a0/g, ' ');
+
+  // Solo la sección I (aprobadas, en curso y pendientes). Corta antes del histórico / otros programas.
+  const ini = t.search(/I\.-\s*ASIGNATURAS\s+APROBADAS/i);
+  if (ini >= 0) t = t.slice(ini);
+  const finLeyenda = t.search(/\bFUENTE\s+H\s+Historia/i);
+  const finII = t.search(/II\.-\s*HIST[ÓO]RICO/i);
+  const fin = [finLeyenda, finII].filter((n) => n > 0);
+  if (fin.length) t = t.slice(0, Math.min(...fin));
+
+  return t
+    // pie y encabezado que se repiten en cada página (fecha + URL del portal)
+    .replace(/\d{1,2}\/\d{1,2}\/\d{2,4},\s*\d{1,2}:\d{2}\s*[ap]\.\s?m\.\s*\S+/gi, ' ')
+    .replace(/https?:\/\/\S+\s+\d+\s*\/\s*\d+/g, ' ')
+    // encabezado de columnas que se repite en cada semestre
+    .replace(/Cumplimiento\s+Regla\s+Curso\s+de\s+Malla\s+Periodo\s+Materia\s+Curso\s+Curso\s+Aprobado\s+Cr[eé]ditos\s+UNAB\s+Calificaci[oó]n\s+Fuente/gi, ' ')
+    // total por semestre
+    .replace(/Cr[eé]ditos\s+Totales\s+y\s+PGA\s+[\d.,]+\s+[\d.,]+/gi, ' ');
+}
+
+const num = (s) => parseFloat(String(s).replace(',', '.'));
+
+export function parsearFichaUNAB(texto) {
+  const t = limpiar(texto);
+
+  // Posición de cada encabezado de semestre: "Semestre 9300-5SEM" -> 5
+  const semestres = [...t.matchAll(/Semestre\s+\w+-(\d+)\s*SEM/gi)].map((m) => ({
+    n: Number(m[1]),
+    pos: m.index,
+  }));
+  const semestreEn = (pos) => {
+    let actual = null;
+    for (const s of semestres) if (s.pos <= pos) actual = s.n;
+    return actual;
+  };
+
+  // Quita los encabezados de semestre del cuerpo para que no se pegen al nombre del ramo anterior
+  const cuerpo = t.replace(/Semestre\s+\w+-\d+\s*SEM/gi, (m) => ' '.repeat(m.length));
+
+  const inicios = [...cuerpo.matchAll(INICIO_FILA)].map((m) => ({
+    cumple: m[1],
+    codigo: m[2],
+    pos: m.index,
+    fin: m.index + m[0].length,
+  }));
+
+  const vistos = new Set();
+  const ramos = [];
+
+  inicios.forEach((f, i) => {
+    if (vistos.has(f.codigo)) return;            // la ficha repite el ramo (malla / aprobado): nos quedamos con el primero
+    const hasta = i + 1 < inicios.length ? inicios[i + 1].pos : cuerpo.length;
+    const resto = cuerpo.slice(f.fin, hasta).replace(/\s+/g, ' ').trim();
+
+    let nombre = resto;
+    let creditos = 0;
+    let nota = null;
+    let estado = 'pendiente';
+
+    if (f.cumple === 'SI') {
+      // "NOMBRE 202510 BIOL 038 NOMBRE 18 5,1 H"  -> el nombre es lo que va antes del periodo
+      const corte = resto.search(new RegExp('\\s' + PERIODO.source + '\\s'));
+      if (corte >= 0) nombre = resto.slice(0, corte);
+
+      const cola = resto.match(/(\d+(?:[.,]\d+)?)\s+(\d[.,]\d)\s+([A-Z]{1,2})\s*$/); // créditos, nota, fuente
+      if (cola) {
+        creditos = num(cola[1]);
+        nota = num(cola[2]);
+        estado = cola[3] === 'R' ? 'cursando' : 'aprobado';
+      } else {
+        // sin nota: ramo inscrito, todavía sin cerrar
+        const cola2 = resto.match(/(\d+(?:[.,]\d+)?)?\s*([A-Z]{1,2})\s*$/);
+        estado = cola2 && cola2[2] === 'R' ? 'cursando' : 'aprobado';
+        if (cola2 && cola2[1]) creditos = num(cola2[1]);
+      }
+    }
+
+    vistos.add(f.codigo);
+    ramos.push({
+      semestre: semestreEn(f.pos),
+      codigo: f.codigo,
+      nombre: nombre.replace(/\s+/g, ' ').trim(),
+      creditos,                 // los pendientes no traen créditos en la ficha: quedan en 0 para editar
+      prerrequisitos: [],       // la ficha no trae prerrequisitos
+      estado,
+      nota,
+    });
+  });
+
+  return ramos;
+}
+
+// Adaptador: devuelve exactamente la forma que espera parsearPaginas() / el asistente de revisión.
+export function analizarFichaUNAB(texto) {
+  const ramos = parsearFichaUNAB(texto);
+  const cursos = ramos.map((r) => {
+    const creditosDetectados = r.creditos > 0;
+    return {
+      codigo: r.codigo,
+      nombre: r.nombre,
+      nombreDetectado: Boolean(r.nombre),
+      creditos: creditosDetectados ? r.creditos : 4,   // los pendientes no traen créditos: 4 por defecto, marcado "por revisar"
+      creditosDetectados,
+      semestre: r.semestre || 1,
+      semestreDetectado: Boolean(r.semestre),
+      prereqs: [],
+      estado: r.estado,
+      codigoAutogenerado: false,
+      origen: 'ficha-unab',
+    };
+  });
+  const avisos = [];
+  if (cursos.length) {
+    avisos.push('Reconocí una ficha curricular UNAB: los estados salen de la columna Cumplimiento (SI = aprobado, NO = pendiente).');
+    avisos.push('La ficha no trae prerrequisitos ni créditos de los ramos pendientes: agrégalos en la revisión o después en «Mi malla».');
+  }
+  return { cursos, layout: 'tabla', avisos, totalDetectados: cursos.length };
+}
