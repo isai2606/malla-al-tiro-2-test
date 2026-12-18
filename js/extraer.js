@@ -2,6 +2,7 @@
 
 import * as pdfjsLib from '../vendor/pdfjs/pdf.min.mjs';
 import { parsearPaginas } from './parser.js';
+import { detectarTarjetas, construirCursos } from './tarjetas.js';
 
 const URL_PDF_WORKER = new URL('../vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href;
 const URL_CMAPS = new URL('../vendor/pdfjs/cmaps/', import.meta.url).href;
@@ -162,6 +163,114 @@ async function paginaDesdeImagen(archivo) {
   return { canvas, ancho, alto };
 }
 
+// ---------- Mallas en formato de tarjetas ----------
+
+/** Renderiza una página de PDF con buena resolución (para detectar y leer tarjetas pequeñas). */
+async function renderizarPaginaGrande(page) {
+  const base = page.getViewport({ scale: 1 });
+  let escala = Math.max(2, Math.min(4, 3000 / base.width));
+  if (base.height * escala > 3600) escala = 3600 / base.height;
+  const viewport = page.getViewport({ scale: escala });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.floor(viewport.width));
+  canvas.height = Math.max(1, Math.floor(viewport.height));
+  const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: true });
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvasContext: ctx, viewport }).promise;
+  return canvas;
+}
+
+function titularCarrera(texto) {
+  const chicas = new Set(['de', 'en', 'y', 'e', 'la', 'el', 'del', 'con', 'para']);
+  return String(texto || '')
+    .toLowerCase()
+    .split(/\s+/)
+    .map((p, i) => (i > 0 && chicas.has(p) ? p : p.charAt(0).toUpperCase() + p.slice(1)))
+    .join(' ')
+    .trim();
+}
+
+/** Saca el nombre de la carrera de una línea como «21030 - INGENIERIA EN INFORMATICA (PLAN 5)». */
+function carreraDesdeItems(items) {
+  for (const it of items || []) {
+    const m = String(it.text || '').match(/^\d{3,6}\s*-\s*([A-Za-zÁÉÍÓÚÑáéíóúñ ]{6,80}?)\s*(?:\(.*\))?$/);
+    if (m) return titularCarrera(m[1]);
+  }
+  return '';
+}
+
+/**
+ * Si la imagen es una grilla de tarjetas de colores (una columna por semestre), lee cada tarjeta
+ * por separado y toma el estado del color. Devuelve null si no parece ese formato.
+ */
+async function leerTarjetasDeCanvas(canvas, onProgreso) {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  let datos;
+  try {
+    datos = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  } catch (error) {
+    console.warn('No pude leer los píxeles de la página:', error);
+    return null;
+  }
+  const tarjetas = detectarTarjetas(datos);
+  if (tarjetas.length < 6) return null;
+
+  onProgreso({ fase: 'ocr', mensaje: `Encontré ${tarjetas.length} tarjetas de ramos. Activando lectura óptica…`, porcentaje: 0.14 });
+  const worker = await obtenerWorkerOcr(() => {});
+  await worker.setParameters({ tessedit_pageseg_mode: '6' });
+  const textos = [];
+  try {
+    for (let i = 0; i < tarjetas.length; i++) {
+      const t = tarjetas[i];
+      onProgreso({
+        fase: 'ocr',
+        mensaje: `Leyendo el ramo ${i + 1} de ${tarjetas.length}…`,
+        porcentaje: 0.2 + 0.65 * (i / tarjetas.length),
+      });
+      const pad = 6;
+      const sx = Math.max(0, t.x - pad);
+      const sy = Math.max(0, t.y - pad);
+      const sw = Math.min(canvas.width - sx, t.w + pad * 2);
+      const sh = Math.min(canvas.height - sy, t.h + pad * 2);
+      const factor = Math.max(1, Math.min(3, 760 / Math.max(1, sw)));
+      const recorte = document.createElement('canvas');
+      recorte.width = Math.max(1, Math.round(sw * factor));
+      recorte.height = Math.max(1, Math.round(sh * factor));
+      const rc = recorte.getContext('2d', { alpha: false });
+      rc.fillStyle = '#ffffff';
+      rc.fillRect(0, 0, recorte.width, recorte.height);
+      rc.imageSmoothingEnabled = true;
+      rc.imageSmoothingQuality = 'high';
+      rc.drawImage(canvas, sx, sy, sw, sh, 0, 0, recorte.width, recorte.height);
+      try {
+        const { data } = await worker.recognize(recorte);
+        textos.push(data.text || '');
+      } catch (error) {
+        console.warn('OCR falló en una tarjeta:', error);
+        textos.push('');
+      }
+      recorte.width = 0;
+      recorte.height = 0;
+    }
+  } finally {
+    try { await worker.setParameters({ tessedit_pageseg_mode: '3' }); } catch { /* nada */ }
+  }
+  return construirCursos(tarjetas, textos);
+}
+
+function resultadoDeTarjetas(cursos, carrera) {
+  const avisos = [
+    'Leí tu malla como tarjetas de colores: el estado de cada ramo (aprobado, cursando, pendiente o reprobado) lo tomé del color. Revisa códigos y nombres.',
+    'Este formato no muestra prerrequisitos: agrégalos en la revisión si los necesitas.',
+  ];
+  const sinCreditos = cursos.filter((c) => !c.creditosDetectados).length;
+  if (sinCreditos) avisos.push(`No pude leer los créditos de ${sinCreditos} ramo${sinCreditos > 1 ? 's' : ''}: los dejé en 4 y están marcados para que los revises.`);
+  const sinCodigo = cursos.filter((c) => c.codigoAutogenerado).length;
+  if (sinCodigo) avisos.push(`No pude leer el código de ${sinCodigo} ramo${sinCodigo > 1 ? 's' : ''}: puse uno provisorio (RAMO01…).`);
+  return { cursos, layout: 'tarjetas', avisos, totalDetectados: cursos.length, carrera: carrera || '' };
+}
+
 // ---------- API principal ----------
 
 export function esPdf(archivo) {
@@ -187,6 +296,17 @@ export async function analizarArchivo(archivo, { onProgreso = () => {} } = {}) {
   if (imagen) {
     onProgreso({ fase: 'preparando', mensaje: 'Preparando la imagen…', porcentaje: 0.04 });
     const pagina = await paginaDesdeImagen(archivo);
+    const deTarjetas = await leerTarjetasDeCanvas(pagina.canvas, onProgreso);
+    if (deTarjetas && deTarjetas.length >= 6) {
+      pagina.canvas.width = 0;
+      pagina.canvas.height = 0;
+      return {
+        ...resultadoDeTarjetas(deTarjetas, ''),
+        metodo: 'ocr',
+        paginas: 1,
+        documento: { nombre, tipo: tipo || 'image/*', paginas: 1, clase: 'imagen' },
+      };
+    }
     const items = await itemsDesdeCanvasOcr(pagina.canvas, onProgreso);
     pagina.canvas.width = 0;
     pagina.canvas.height = 0;
@@ -214,6 +334,9 @@ export async function analizarArchivo(archivo, { onProgreso = () => {} } = {}) {
   const paginas = [];
   let paginasOcr = 0;
   let metodo = 'pdf-texto';
+  let intentosTarjetas = 0;
+  let cursosTarjetas = [];
+  let carreraTarjetas = '';
 
   for (let n = 1; n <= maxPaginas; n++) {
     onProgreso({
@@ -246,6 +369,23 @@ export async function analizarArchivo(archivo, { onProgreso = () => {} } = {}) {
       console.warn('No se pudo leer texto de la página', n, error);
     }
     const caracteres = items.reduce((s, it) => s + it.text.replace(/\s/g, '').length, 0);
+    // Un PDF puede traer solo el encabezado como texto y la malla como imagen (tarjetas de colores).
+    // Si casi no hay códigos de ramos en el texto, se prueba primero el lector de tarjetas.
+    const codigosEnTexto = items.filter((it) => /[A-Z]{3,5}\d{3,4}/.test(it.text)).length;
+    if ((caracteres < 25 || codigosEnTexto < 4) && intentosTarjetas < 3) {
+      intentosTarjetas += 1;
+      onProgreso({ fase: 'leyendo', mensaje: `Buscando ramos en la página ${n}…`, porcentaje: 0.15 });
+      const grande = await renderizarPaginaGrande(page);
+      const deTarjetas = await leerTarjetasDeCanvas(grande, onProgreso);
+      grande.width = 0;
+      grande.height = 0;
+      if (deTarjetas && deTarjetas.length >= 6) {
+        cursosTarjetas = cursosTarjetas.concat(deTarjetas);
+        carreraTarjetas = carreraTarjetas || carreraDesdeItems(items);
+        paginas.push({ ancho: viewport.width, alto: viewport.height, items });
+        continue;
+      }
+    }
     if (caracteres < 25 && paginasOcr < 3) {
       onProgreso({
         fase: 'ocr',
@@ -267,6 +407,14 @@ export async function analizarArchivo(archivo, { onProgreso = () => {} } = {}) {
   }
 
   onProgreso({ fase: 'analizando', mensaje: 'Ordenando los ramos que encontré…', porcentaje: 0.9 });
+  if (cursosTarjetas.length >= 6) {
+    return {
+      ...resultadoDeTarjetas(cursosTarjetas, carreraTarjetas),
+      metodo: 'ocr',
+      paginas: totalPaginas,
+      documento: { nombre, tipo: tipo || 'application/pdf', paginas: totalPaginas, clase: 'pdf' },
+    };
+  }
   const resultado = parsearPaginas(paginas, { esOcr: paginasOcr > 0 });
   if (totalPaginas > maxPaginas) {
     resultado.avisos.push(`Tu PDF tiene ${totalPaginas} páginas y solo revisé las primeras ${maxPaginas}.`);

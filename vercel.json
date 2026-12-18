@@ -1,16 +1,6 @@
 {
-  "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
-  "buildCommand": "node scripts/build-vercel.mjs",
-  "outputDirectory": "dist",
-  "headers": [
-    {
-      "source": "/vendor/tesseract/lang/(.*)",
-      "headers": [{ "key": "Content-Type", "value": "application/gzip" }]
-    },
-    {
-      "source": "/vendor/(.*)",
-      "headers": [{ "key": "Cache-Control", "value": "public, max-age=604800" }]
-    }
-  ]
+  "installCommand": null,
+  "buildCommand": null,
+  "outputDirectory": "."
 }

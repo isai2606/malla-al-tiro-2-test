@@ -52,7 +52,17 @@ export function toast(mensaje, tipo = 'info', duracion = 4200) {
 
 const pilaModales = [];
 
-export function abrirModal({ html = '', clase = '', etiqueta = '', alCerrar = null, cerrarConFondo = true } = {}) {
+// En pantallas táctiles no conviene enfocar campos solos: abre el teclado,
+// encoge la pantalla y empuja el modal justo cuando la persona está leyendo.
+export function esTactil() {
+  try {
+    return Boolean(globalThis.matchMedia && globalThis.matchMedia('(pointer: coarse)').matches);
+  } catch {
+    return false;
+  }
+}
+
+export function abrirModal({ html = '', clase = '', etiqueta = '', alCerrar = null, alIntentarCerrar = null, cerrarConFondo = true } = {}) {
   const raiz = document.getElementById('modal-root');
   const overlay = document.createElement('div');
   overlay.className = 'modal-fondo';
@@ -63,19 +73,51 @@ export function abrirModal({ html = '', clase = '', etiqueta = '', alCerrar = nu
     overlay,
     modal: overlay.firstElementChild,
     alCerrar,
+    alIntentarCerrar,
     cerrarConFondo,
     cerrada: false,
+    cerrando: false,
   };
   pilaModales.push(entrada);
   overlay.addEventListener('mousedown', (ev) => {
-    if (ev.target === overlay && entrada.cerrarConFondo) cerrarModal(entrada);
+    // Solo cierra si el clic partió y terminó en el fondo (no al soltar un texto seleccionado).
+    if (ev.target === overlay && entrada.cerrarConFondo) intentarCerrarModal(entrada);
   });
   requestAnimationFrame(() => overlay.classList.add('visible'));
   setTimeout(() => {
+    if (entrada.cerrada || esTactil()) return;
     const primero = entrada.modal.querySelector('[data-autofocus]') || entrada.modal.querySelector('input:not([type=hidden]):not([disabled]), select, textarea');
-    if (primero && !entrada.cerrada) primero.focus();
+    if (primero) {
+      try { primero.focus({ preventScroll: true }); } catch { primero.focus(); }
+    }
   }, 60);
   return entrada;
+}
+
+// Cierre "amable": si el modal registró alIntentarCerrar (por ejemplo, para
+// preguntar antes de descartar cambios), se le da la pasada; si responde
+// false o una promesa que resuelve false, el modal sigue abierto.
+export function intentarCerrarModal(entrada) {
+  if (!entrada || entrada.cerrada || entrada.cerrando) return;
+  if (typeof entrada.alIntentarCerrar !== 'function') {
+    cerrarModal(entrada);
+    return;
+  }
+  let resultado;
+  try { resultado = entrada.alIntentarCerrar(); } catch (error) { console.warn(error); resultado = true; }
+  if (resultado === false) return;
+  if (resultado && typeof resultado.then === 'function') {
+    entrada.cerrando = true;
+    resultado.then((permitir) => {
+      entrada.cerrando = false;
+      if (permitir !== false) cerrarModal(entrada);
+    }, (error) => {
+      entrada.cerrando = false;
+      console.warn(error);
+    });
+    return;
+  }
+  cerrarModal(entrada);
 }
 
 export function cerrarModal(entrada) {
@@ -93,7 +135,7 @@ export function cerrarModal(entrada) {
 }
 
 export function cerrarModalSuperior() {
-  if (pilaModales.length) cerrarModal(pilaModales[pilaModales.length - 1]);
+  if (pilaModales.length) intentarCerrarModal(pilaModales[pilaModales.length - 1]);
 }
 
 document.addEventListener('keydown', (ev) => {

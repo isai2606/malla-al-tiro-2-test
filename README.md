@@ -16,8 +16,8 @@ Funciona **100% en tu computador**: tu malla y el documento original no se suben
 3. También puedes partir a mano desde la carpeta del proyecto:
 
    ```bash
-   npm start            # o: node server.mjs
-   node server.mjs --no-open   # sin abrir el navegador automáticamente
+   npm start            # o: node servidor-local.mjs
+   node servidor-local.mjs --no-open   # sin abrir el navegador automáticamente
    ```
 
 > No hay que instalar dependencias ni compilar nada: el proyecto es HTML + CSS + JavaScript "puro" y las librerías (lector de PDF, OCR y fuentes) ya vienen incluidas en `vendor/`.
@@ -58,34 +58,6 @@ Funciona **100% en tu computador**: tu malla y el documento original no se suben
 
 ---
 
-## Publicar en Vercel (opcional)
-
-La app es 100% estática, así que se puede publicar gratis en Vercel y usarla desde el celular o cualquier compu. El repo ya viene configurado (`vercel.json` + `scripts/build-vercel.mjs`):
-
-- El comando de build `node scripts/build-vercel.mjs` copia solo lo necesario (`index.html`, `css/`, `js/`, `vendor/`) a `dist/`.
-- Vercel publica `dist/` como sitio estático. **No** se usa `server.mjs` en Vercel: ese archivo es solo el lanzador local para tu computador.
-- Funciona igual que en local: cada persona guarda su malla en su propio navegador (localStorage + IndexedDB), nada se envía a un servidor.
-
-Formas de desplegar:
-
-1. **Desde la web de Vercel**: importa el repo/carpeta del proyecto (no hace falta cambiar nada en la configuración; `vercel.json` manda). Si lo subes a mano, sube la carpeta del proyecto con `vercel.json` y `scripts/` incluidos.
-2. **Con la CLI** (desde la carpeta del proyecto):
-
-   ```bash
-   npx vercel        # prueba
-   npx vercel --prod # producción
-   ```
-
-Si quieres probar el resultado localmente antes de publicar:
-
-```bash
-node scripts/build-vercel.mjs   # genera dist/
-```
-
-> Nota: si alguna vez ves en el log de Vercel el mensaje *"Using server.mjs as the root entrypoint"*, significa que tomó `server.mjs` como servidor en vez de usar `vercel.json`; revisa que `vercel.json` y `scripts/build-vercel.mjs` estén en la raíz del proyecto que estás desplegando.
-
----
-
 ## Tus datos y respaldos
 
 - Todo se guarda **solo en este navegador y en este computador**. Si cambias de navegador, de equipo o borras los datos del sitio, parte de cero (o importa un respaldo).
@@ -99,6 +71,7 @@ node scripts/build-vercel.mjs   # genera dist/
 
 - **PDF con texto real** (el que descargas del portal de tu universidad): es el mejor caso, la app lee los códigos, nombres, créditos y prerrequisitos directo del texto.
 - **PDF escaneado o foto**: la app activa OCR local (tarda unos segundos y la primera vez carga el idioma). Mientras más nítida y derecha la foto, mejor. Revisa con calma la tabla de importación: el OCR puede confundir letras con números (por ejemplo `I` con `1`), así que corrige lo que haga falta ahí mismo.
+- **Mallas en formato de tarjetas** (por ejemplo el «Avance de Malla» de la UTEM, con una columna por semestre y tarjetas de colores): la app detecta cada tarjeta, lee su código, nombre y créditos con OCR, y toma el **estado del color** (verde = aprobado, celeste = cursando, amarillo = pendiente, rojo = reprobado). Este formato no trae prerrequisitos, así que se agregan a mano en la revisión.
 - La app lee hasta las primeras 8 páginas de un PDF.
 - Formato de código esperado: 2 a 6 letras + 2 a 4 dígitos (por ejemplo `MAT101`, `ICI401`); también acepta códigos con guion o punto (`FIS-201`).
 - Si tu malla no usa códigos, la app te avisa y te ofrece códigos provisorios (`RAMO01`, `RAMO02`…) para que los edites.
@@ -110,10 +83,7 @@ node scripts/build-vercel.mjs   # genera dist/
 ```
 malla-al-tiro/
 ├─ iniciar.bat          Lanzador para Windows (doble clic)
-├─ server.mjs           Servidor estático local sin dependencias (Node)
-├─ vercel.json          Configuración de despliegue estático en Vercel
-├─ scripts/
-│  └─ build-vercel.mjs  Arma dist/ con los archivos estáticos para Vercel
+├─ servidor-local.mjs   Servidor estático local sin dependencias (Node)
 ├─ index.html           Página única de la app
 ├─ css/styles.css       Estilos (tema tinta/papel, responsive)
 ├─ js/

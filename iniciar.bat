@@ -15,7 +15,7 @@ if errorlevel 1 (
 
 echo.
 echo  Iniciando Malla al Tiro...
-node server.mjs
+node servidor-local.mjs
 if errorlevel 1 (
   echo.
   echo  Algo fallo al iniciar el servidor. Revisa el mensaje de arriba.

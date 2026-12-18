@@ -1,7 +1,7 @@
 // Modales: edición de ramo, visor del documento original e importador (PDF/foto).
 
 import { icono } from './iconos.js';
-import { esc, fmt, plural, toast, abrirModal, cerrarModal, confirmar } from './ui.js';
+import { esc, fmt, plural, toast, abrirModal, cerrarModal, intentarCerrarModal, confirmar, esTactil } from './ui.js';
 import {
   ESTADOS, ETIQUETA_ESTADO, normCodigo, prereqsDe, semestreActual, semestreActualEsAuto,
   creaCiclo, buscaCursoPorCodigo,
@@ -35,6 +35,20 @@ export function abrirModalCurso(app, cursoId = null, semestreInicial = null) {
   const entrada = abrirModal({
     clase: 'modal-curso',
     etiqueta: existente ? 'Editar ramo' : 'Agregar ramo',
+    // Un toque fuera del modal (o un borde de la pantalla) nunca debe botar lo que se está editando.
+    cerrarConFondo: false,
+    alIntentarCerrar: () => {
+      if (!hayCambiosCurso()) return true;
+      return confirmar({
+        titulo: existente ? '¿Descartar los cambios?' : '¿Descartar el ramo nuevo?',
+        mensaje: existente
+          ? 'Lo que cambiaste en este ramo no se guardó.'
+          : 'El ramo que estabas agregando no se guardó.',
+        textoOk: 'Sí, descartar',
+        textoCancelar: 'Seguir editando',
+        peligro: true,
+      });
+    },
     html: `
       <form class="form-curso" id="form-curso" novalidate>
         <header class="modal-cabecera">
@@ -111,6 +125,22 @@ export function abrirModalCurso(app, cursoId = null, semestreInicial = null) {
   const listaEl = modal.querySelector('#prereq-lista');
   const buscarEl = modal.querySelector('#prereq-buscar');
 
+  function instantaneaCurso() {
+    return JSON.stringify([
+      form.nombre.value,
+      form.codigo.value,
+      form.creditos.value,
+      form.semestre.value,
+      form.creditosMin.value,
+      form.estado.value,
+      seleccionados.map(normCodigo).sort(),
+    ]);
+  }
+  const instantaneaInicialCurso = instantaneaCurso();
+  function hayCambiosCurso() {
+    return instantaneaCurso() !== instantaneaInicialCurso;
+  }
+
   const normalizarBusqueda = (t) => String(t ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
   function pintarChips() {
@@ -170,7 +200,7 @@ export function abrirModalCurso(app, cursoId = null, semestreInicial = null) {
   });
 
   modal.addEventListener('click', (ev) => {
-    if (ev.target.closest('[data-cerrar]')) { cerrarModal(entrada); return; }
+    if (ev.target.closest('[data-cerrar]')) { intentarCerrarModal(entrada); return; }
     const quitar = ev.target.closest('[data-quitar-prereq]');
     if (quitar) { alternarPrereq(quitar.dataset.quitarPrereq); return; }
     const toggle = ev.target.closest('[data-toggle-prereq]');
@@ -497,7 +527,7 @@ function abrirRevisionImportacion(app, archivo, resultado) {
     nombre: String(c.nombre || '').trim(),
     creditos: Math.max(0, Math.round(Number(c.creditos) || 0)),
     prereqsTexto: (c.prereqs || []).map(normCodigo).join(', '),
-    estado: 'pendiente',
+    estado: ESTADOS.includes(c.estado) ? c.estado : 'pendiente',
     flags: {
       creditos: Boolean(c.creditosDetectados),
       semestre: Boolean(c.semestreDetectado),
@@ -510,15 +540,43 @@ function abrirRevisionImportacion(app, archivo, resultado) {
   const carreraPrevia = estadoPrevio && !estadoPrevio.meta.esDemo && estadoPrevio.meta.carrera && estadoPrevio.meta.carrera !== 'Mi malla curricular'
     ? estadoPrevio.meta.carrera : '';
   const institucionPrevia = estadoPrevio && !estadoPrevio.meta.esDemo ? (estadoPrevio.meta.institucion || '') : '';
-  const nombreSugerido = nombreBonitoArchivo(archivo.name);
+  const nombreSugerido = String(resultado.carrera || '').trim() || nombreBonitoArchivo(archivo.name);
   const metodoTxt = resultado.metodo === 'ocr' ? 'Lectura óptica (OCR)' : resultado.metodo === 'mixto' ? 'PDF con OCR en algunas páginas' : 'Texto del PDF';
 
   let modo = 'reemplazar';
   let errorMsg = '';
+  let instantaneaInicial = null;
+
+  function instantaneaImport() {
+    sincronizarDesdeDOM();
+    return JSON.stringify({
+      carrera: carreraEl.value,
+      institucion: modal.querySelector('#imp-institucion').value,
+      modo,
+      filas,
+    });
+  }
+
+  function hayCambiosImport() {
+    if (instantaneaInicial === null) return false;
+    return instantaneaImport() !== instantaneaInicial;
+  }
 
   const entrada = abrirModal({
     clase: 'modal-import',
     etiqueta: 'Revisar malla importada',
+    // Tocar el fondo (o el borde de la pantalla) jamás descarta la importación.
+    cerrarConFondo: false,
+    alIntentarCerrar: () => {
+      if (!hayCambiosImport()) return true;
+      return confirmar({
+        titulo: '¿Descartar la importación?',
+        mensaje: `Se perderán los ${plural(filas.filter((f) => f.incluir).length, 'ramo', 'ramos')} que ibas a importar y cualquier cambio que hayas hecho en la lista. Tu malla actual queda igual.`,
+        textoOk: 'Sí, descartar',
+        textoCancelar: 'Seguir revisando',
+        peligro: true,
+      });
+    },
     html: `
       <header class="modal-cabecera">
         <div>
@@ -714,7 +772,7 @@ function abrirRevisionImportacion(app, archivo, resultado) {
   });
 
   modal.addEventListener('click', (ev) => {
-    if (ev.target.closest('[data-cerrar]')) cerrarModal(entrada);
+    if (ev.target.closest('[data-cerrar]')) intentarCerrarModal(entrada);
   });
 
   function mostrarError(msg) {
@@ -827,6 +885,11 @@ function abrirRevisionImportacion(app, archivo, resultado) {
   modal.querySelector('#imp-guardar').addEventListener('click', guardar);
 
   pintarFilas();
-  requestAnimationFrame(() => { try { carreraEl.focus(); carreraEl.select(); } catch { /* nada */ } });
+  instantaneaInicial = instantaneaImport();
+  if (!esTactil()) {
+    requestAnimationFrame(() => {
+      try { carreraEl.focus({ preventScroll: true }); carreraEl.select(); } catch { /* nada */ }
+    });
+  }
 }
 

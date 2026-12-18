@@ -76,6 +76,27 @@ function actualizarHash() {
   if (location.hash !== destino) history.replaceState(null, '', destino);
 }
 
+// La malla horizontal y la barra lateral viven dentro del HTML que se vuelve a
+// pintar en cada cambio: guardamos su posición para que la pantalla no se corra sola.
+function leerScroll() {
+  return {
+    y: window.scrollY || window.pageYOffset || 0,
+    malla: document.querySelector('.malla-scroll')?.scrollLeft ?? 0,
+    sidebar: document.querySelector('.sidebar')?.scrollTop ?? 0,
+  };
+}
+
+function aplicarScroll(previo) {
+  if (!previo) return;
+  const malla = document.querySelector('.malla-scroll');
+  if (malla && previo.malla) malla.scrollLeft = previo.malla;
+  const sidebar = document.querySelector('.sidebar');
+  if (sidebar && previo.sidebar) sidebar.scrollTop = previo.sidebar;
+  if (previo.y && Math.abs((window.scrollY || 0) - previo.y) > 0.5) {
+    window.scrollTo(0, previo.y);
+  }
+}
+
 function render() {
   hoverActual = null;
   if (!app.estado) {
@@ -86,6 +107,7 @@ function render() {
   }
   document.body.classList.remove('sin-malla');
   if (!IDS_VISTAS.includes(app.vista)) app.vista = 'resumen';
+  const scrollPrevio = leerScroll();
   appEl.innerHTML = `
     <div class="app-shell">
       <aside class="sidebar" aria-label="Navegación principal">${barraLateral(app.estado, app.vista)}</aside>
@@ -94,6 +116,7 @@ function render() {
         <main class="vista" id="vista" tabindex="-1">${contenidoVista()}</main>
       </div>
     </div>`;
+  aplicarScroll(scrollPrevio);
   actualizarHash();
 }
 
@@ -102,7 +125,9 @@ function renderVista() {
   const cont = document.getElementById('vista');
   if (!cont) { render(); return; }
   hoverActual = null;
+  const scrollPrevio = leerScroll();
   cont.innerHTML = contenidoVista();
+  aplicarScroll(scrollPrevio);
 }
 
 function irA(vista) {
@@ -373,12 +398,40 @@ appEl.addEventListener('input', (ev) => {
     renderVista();
     const nuevo = document.getElementById('busqueda-malla');
     if (nuevo) {
-      nuevo.focus();
+      try { nuevo.focus({ preventScroll: true }); } catch { nuevo.focus(); }
       const n = nuevo.value.length;
       try { nuevo.setSelectionRange(n, n); } catch { /* type=search no siempre lo permite */ }
     }
   }
 });
+
+// En Mac el trackpad manda un poquito de desplazamiento horizontal junto al
+// vertical: sobre la malla (que se desliza de lado) eso hacía que la grilla se
+// corriera sola mientras bajabas. Si el gesto es vertical, movemos la página a
+// mano y dejamos quieta la malla; los gestos horizontales de verdad siguen
+// deslizando la grilla como siempre.
+let gestoRuedaMalla = { modo: null, fin: 0 };
+
+document.addEventListener('wheel', (ev) => {
+  if (ev.ctrlKey || ev.shiftKey) return;
+  const sc = ev.target && ev.target.closest ? ev.target.closest('.malla-scroll') : null;
+  if (!sc || sc.scrollWidth <= sc.clientWidth + 1) return;
+  const dx = Number(ev.deltaX) || 0;
+  const dy = Number(ev.deltaY) || 0;
+  if (!dx && !dy) return;
+  const ahora = performance.now();
+  if (ahora - gestoRuedaMalla.fin > 180) gestoRuedaMalla.modo = null;
+  if (!gestoRuedaMalla.modo) {
+    gestoRuedaMalla.modo = Math.abs(dx) > Math.abs(dy) * 1.15 ? 'horizontal' : 'vertical';
+  }
+  gestoRuedaMalla.fin = ahora;
+  if (gestoRuedaMalla.modo === 'horizontal') return;
+  ev.preventDefault();
+  let delta = dy;
+  if (ev.deltaMode === 1) delta *= 16;
+  else if (ev.deltaMode === 2) delta *= window.innerHeight || 800;
+  if (delta) window.scrollBy(0, delta);
+}, { passive: false });
 
 appEl.addEventListener('change', (ev) => {
   const t = ev.target;
